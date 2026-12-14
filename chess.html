@@ -11,15 +11,23 @@
 </style>
 </head>
 <body>
-<p>You play White. Type a move such as <b>e4</b> or <b>knight f3</b>.
-Ask <b>where</b>, <b>where is my queen</b> or <b>what's on e4</b>.</p>
+<p>Pick your side, then press New game. Type a move such as <b>e4</b> or <b>knight f3</b>.
+Ask <b>where</b>, <b>where is my queen</b> or <b>what's on e4</b>.
+Type <b>reset</b> to start the same position again.</p>
 <form id="form">
   <input id="input" autocomplete="off" autocapitalize="off" autocorrect="off">
   <button>Send</button>
 </form>
+<p><label>Play as:
+  <select id="side">
+    <option value="w">White</option>
+    <option value="b">Black</option>
+  </select>
+</label></p>
 <p>
   <button id="new">New game</button>
-  <button id="practice">King + queen practice</button>
+  <button id="queen">King + queen practice</button>
+  <button id="rook">King + rook practice</button>
 </p>
 <p><label>Opponent:
   <select id="level">
@@ -38,8 +46,31 @@ import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
 import { parseMove, describe, answerQuestion } from "./moves.js";
 
 const START = new Chess().fen();
-const PRACTICE = "4k3/8/8/8/8/8/8/3QK3 w - - 0 1";
 let chess = new Chess();
+let me = "w"; // the side you play
+let opening = { fen: START, piece: null }; // what "reset" goes back to
+
+// A random legal position: your king and one piece against a lone king, you to move.
+function endgame(piece) {
+  const them = me === "w" ? "b" : "w";
+  const randomSquare = () => "abcdefgh"[Math.floor(Math.random() * 8)] + (1 + Math.floor(Math.random() * 8));
+  while (true) {
+    const [king, extra, enemy] = [randomSquare(), randomSquare(), randomSquare()];
+    if (new Set([king, extra, enemy]).size < 3) continue;
+    const kingsTouch = Math.abs(king.charCodeAt(0) - enemy.charCodeAt(0)) <= 1 && Math.abs(king[1] - enemy[1]) <= 1;
+    if (kingsTouch) continue;
+    const board = new Chess();
+    board.clear();
+    board.put({ type: "k", color: me }, king);
+    board.put({ type: piece, color: me }, extra);
+    board.put({ type: "k", color: them }, enemy);
+    // The computer can't start in check, since you move first.
+    if (board.isAttacked(enemy, me)) continue;
+    const fields = board.fen().split(" ");
+    fields[1] = me;
+    return fields.join(" ");
+  }
+}
 
 const input = document.getElementById("input");
 const logEl = document.getElementById("log");
@@ -62,12 +93,24 @@ function speak(text) {
   speechSynthesis.speak(utterance);
 }
 
-function start(fen) {
+// piece is "q" or "r" for endgame practice, or null for a full game.
+function newGame(piece) {
+  me = document.getElementById("side").value;
+  opening = { fen: piece ? endgame(piece) : START, piece };
+  start();
+}
+
+function start() {
+  const { fen, piece } = opening;
   chess = new Chess(fen);
   speechSynthesis.cancel();
   logEl.textContent = "";
-  say(fen === START ? "New game. Your move." : "Practice position. " + answerQuestion("where", chess));
+  const side = me === "w" ? "White" : "Black";
+  say(piece
+    ? `Practice position. You are ${side}. ${answerQuestion("where", chess)}`
+    : `New game. You are ${side}.`);
   input.focus();
+  if (chess.turn() !== me) computerMove();
 }
 
 function result() {
@@ -120,13 +163,23 @@ function reply() {
 let thinking = false;
 function setThinking(value) {
   thinking = value;
-  document.getElementById("new").disabled = value;
-  document.getElementById("practice").disabled = value;
+  for (const id of ["new", "queen", "rook"]) document.getElementById(id).disabled = value;
 }
 
-async function turn(text) {
+async function computerMove() {
+  setThinking(true);
+  const move = chess.move(await reply());
+  say(`${move.color === "w" ? "White" : "Black"}: ${describe(move)}`);
+  setThinking(false);
+  if (result()) say(result());
+}
+
+function turn(text) {
   speechSynthesis.cancel(); // stop reading older messages
-  const answer = answerQuestion(text, chess);
+  if (text.trim().toLowerCase() === "reset") {
+    return thinking ? say("Still thinking.") : start();
+  }
+  const answer = answerQuestion(text, chess, me);
   if (answer) return say(answer);
   if (thinking) return say("Still thinking.");
   if (result()) return say(result() + " Start a new game.");
@@ -136,13 +189,8 @@ async function turn(text) {
 
   chess.move(move.san);
   say("You: " + describe(move));
-  if (!result()) {
-    setThinking(true);
-    const blackMove = chess.move(await reply());
-    say("Black: " + describe(blackMove));
-    setThinking(false);
-  }
   if (result()) say(result());
+  else computerMove();
 }
 
 document.getElementById("form").onsubmit = (event) => {
@@ -150,10 +198,11 @@ document.getElementById("form").onsubmit = (event) => {
   if (input.value.trim()) turn(input.value);
   input.value = "";
 };
-document.getElementById("new").onclick = () => start(START);
-document.getElementById("practice").onclick = () => start(PRACTICE);
+document.getElementById("new").onclick = () => newGame(null);
+document.getElementById("queen").onclick = () => newGame("q");
+document.getElementById("rook").onclick = () => newGame("r");
 
-start(START);
+newGame(null);
 </script>
 </body>
 </html>

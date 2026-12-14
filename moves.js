@@ -87,8 +87,8 @@ export function describe(move) {
 }
 
 // Answers "where ..." and "what's on e4". Returns null if it isn't a question.
-// "My" means White, the side you play.
-export function answerQuestion(input, chess) {
+// `me` is the side you play ("w" or "b"), so that "my" and "your" make sense.
+export function answerQuestion(input, chess, me = "w") {
   const words = input.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9 ]/g, " ").trim()
     .split(/\s+/).map((w) => REPLACE[w] ?? w);
   const text = words.join(" ").replace(/\b([a-h]) ([1-8])\b/g, "$1$2");
@@ -105,8 +105,10 @@ export function answerQuestion(input, chess) {
   // Accept plurals: "knights" or "knight".
   const type = words.map((w) => PIECES[w.replace(/s$/, "")] ?? PIECES[REPLACE[w.replace(/s$/, "")]]).find(Boolean);
   let colors = ["w", "b"];
-  if (/\b(my|white)\b/.test(text)) colors = ["w"];
-  else if (/\b(black|your|his|their)\b/.test(text)) colors = ["b"];
+  if (/\bwhite\b/.test(text)) colors = ["w"];
+  else if (/\bblack\b/.test(text)) colors = ["b"];
+  else if (/\bmy\b/.test(text)) colors = [me];
+  else if (/\b(your|his|their)\b/.test(text)) colors = [me === "w" ? "b" : "w"];
 
   const pieces = chess.board().flat().filter(Boolean);
   return colors.map((color) => {
