@@ -12,7 +12,7 @@
 </head>
 <body>
 <p>You play White. Type a move such as <b>e4</b> or <b>knight f3</b>.
-Type <b>where</b> to hear where the pieces are.</p>
+Ask <b>where</b>, <b>where is my queen</b> or <b>what's on e4</b>.</p>
 <form id="form">
   <input id="input" autocomplete="off" autocapitalize="off" autocorrect="off">
   <button>Send</button>
@@ -30,11 +30,12 @@ Type <b>where</b> to hear where the pieces are.</p>
     <option value="4">5 - Stockfish 1320</option>
   </select>
 </label></p>
+<p><label><input type="checkbox" id="speak" checked> Speak replies</label></p>
 <div id="log"></div>
 
 <script type="module">
 import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
-import { parseMove, describe, NAMES } from "./moves.js";
+import { parseMove, describe, answerQuestion } from "./moves.js";
 
 const START = new Chess().fen();
 const PRACTICE = "4k3/8/8/8/8/8/8/3QK3 w - - 0 1";
@@ -48,21 +49,25 @@ function say(text) {
   const line = document.createElement("p");
   line.textContent = text;
   logEl.prepend(line);
+  speak(text);
+}
+
+// Messages queue up and are read in order.
+function speak(text) {
+  if (!document.getElementById("speak").checked) return;
+  // "E 4" is read more clearly than "e4".
+  const spoken = text.replace(/\b([a-h])([1-8])\b/g, (_, f, r) => `${f.toUpperCase()} ${r}`);
+  const utterance = new SpeechSynthesisUtterance(spoken);
+  utterance.lang = "en-US";
+  speechSynthesis.speak(utterance);
 }
 
 function start(fen) {
   chess = new Chess(fen);
+  speechSynthesis.cancel();
   logEl.textContent = "";
-  say(fen === START ? "New game. Your move." : "Practice position. " + where());
+  say(fen === START ? "New game. Your move." : "Practice position. " + answerQuestion("where", chess));
   input.focus();
-}
-
-function where() {
-  const list = (color) => chess.board().flat()
-    .filter((p) => p && p.color === color)
-    .map((p) => `${NAMES[p.type]} ${p.square}`)
-    .join(", ");
-  return `White: ${list("w")}. Black: ${list("b")}.`;
 }
 
 function result() {
@@ -120,7 +125,9 @@ function setThinking(value) {
 }
 
 async function turn(text) {
-  if (text.trim().toLowerCase().startsWith("where")) return say(where());
+  speechSynthesis.cancel(); // stop reading older messages
+  const answer = answerQuestion(text, chess);
+  if (answer) return say(answer);
   if (thinking) return say("Still thinking.");
   if (result()) return say(result() + " Start a new game.");
 
@@ -131,8 +138,8 @@ async function turn(text) {
   say("You: " + describe(move));
   if (!result()) {
     setThinking(true);
-    const answer = chess.move(await reply());
-    say("Black: " + describe(answer));
+    const blackMove = chess.move(await reply());
+    say("Black: " + describe(blackMove));
     setThinking(false);
   }
   if (result()) say(result());

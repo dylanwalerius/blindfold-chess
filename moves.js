@@ -85,3 +85,35 @@ export function describe(move) {
   else if (move.san.endsWith("+")) text += ", check";
   return text;
 }
+
+// Answers "where ..." and "what's on e4". Returns null if it isn't a question.
+// "My" means White, the side you play.
+export function answerQuestion(input, chess) {
+  const words = input.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9 ]/g, " ").trim()
+    .split(/\s+/).map((w) => REPLACE[w] ?? w);
+  const text = words.join(" ").replace(/\b([a-h]) ([1-8])\b/g, "$1$2");
+  const colorName = { w: "white", b: "black" };
+
+  if (/^(whats|what is|what|whos|who is)\b/.test(text)) {
+    const square = text.match(/\b[a-h][1-8]\b/)?.[0];
+    if (!square) return "Name a square, for example: what's on e4.";
+    const p = chess.get(square);
+    return p ? `A ${colorName[p.color]} ${NAMES[p.type]} is on ${square}.` : `${square} is empty.`;
+  }
+  if (!words[0].startsWith("where")) return null;
+
+  // Accept plurals: "knights" or "knight".
+  const type = words.map((w) => PIECES[w.replace(/s$/, "")] ?? PIECES[REPLACE[w.replace(/s$/, "")]]).find(Boolean);
+  let colors = ["w", "b"];
+  if (/\b(my|white)\b/.test(text)) colors = ["w"];
+  else if (/\b(black|your|his|their)\b/.test(text)) colors = ["b"];
+
+  const pieces = chess.board().flat().filter(Boolean);
+  return colors.map((color) => {
+    const found = pieces.filter((p) => p.color === color && (!type || p.type === type));
+    const who = colorName[color].replace(/^./, (c) => c.toUpperCase());
+    if (!type) return `${who}: ${found.map((p) => `${NAMES[p.type]} ${p.square}`).join(", ")}.`;
+    if (!found.length) return `${who} has no ${NAMES[type]}s.`;
+    return `${who} ${NAMES[type]}${found.length > 1 ? "s" : ""}: ${found.map((p) => p.square).join(", ")}.`;
+  }).join(" ");
+}
