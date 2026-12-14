@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blindfold chess</title>
+<style>
+  body { font-family: -apple-system, sans-serif; margin: 20px; }
+  input, button, select { font-size: 1.1rem; padding: 10px; }
+  #log p { margin: 6px 0; }
+</style>
+</head>
+<body>
+<p>You play White. Type a move such as <b>e4</b> or <b>knight f3</b>.
+Type <b>where</b> to hear where the pieces are.</p>
+<form id="form">
+  <input id="input" autocomplete="off" autocapitalize="off" autocorrect="off">
+  <button>Send</button>
+</form>
+<p>
+  <button id="new">New game</button>
+  <button id="practice">King + queen practice</button>
+</p>
+<p><label>Opponent:
+  <select id="level">
+    <option value="0">1 - very easy</option>
+    <option value="1" selected>2 - easy</option>
+    <option value="2">3 - medium</option>
+    <option value="3">4 - harder</option>
+    <option value="4">5 - Stockfish 1320</option>
+  </select>
+</label></p>
+<div id="log"></div>
+
+<script type="module">
+import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
+import { parseMove, describe, NAMES } from "./moves.js";
+
+const START = new Chess().fen();
+const PRACTICE = "4k3/8/8/8/8/8/8/3QK3 w - - 0 1";
+let chess = new Chess();
+
+const input = document.getElementById("input");
+const logEl = document.getElementById("log");
+
+// Newest message goes on top.
+function say(text) {
+  const line = document.createElement("p");
+  line.textContent = text;
+  logEl.prepend(line);
+}
+
+function start(fen) {
+  chess = new Chess(fen);
+  logEl.textContent = "";
+  say(fen === START ? "New game. Your move." : "Practice position. " + where());
+  input.focus();
+}
+
+function where() {
+  const list = (color) => chess.board().flat()
+    .filter((p) => p && p.color === color)
+    .map((p) => `${NAMES[p.type]} ${p.square}`)
+    .join(", ");
+  return `White: ${list("w")}. Black: ${list("b")}.`;
+}
+
+function result() {
+  if (chess.isCheckmate()) return "Game over, checkmate.";
+  if (chess.isStalemate()) return "Game over, stalemate.";
+  if (chess.isDraw()) return "Game over, draw.";
+  return null;
+}
+
+// random: chance of playing any legal move instead of asking Stockfish.
+const LEVELS = [
+  { random: 0.4, skill: 0, search: "depth 1" },
+  { random: 0.2, skill: 0, search: "depth 1" },
+  { random: 0, skill: 0, search: "depth 1" },
+  { random: 0, skill: 0, search: "depth 5" },
+  { random: 0, elo: 1320, search: "movetime 500" },
+];
+
+const engine = new Worker("stockfish/stockfish-19-lite-single.js");
+let onBestMove = null;
+engine.onmessage = (event) => {
+  const [word, move] = String(event.data).split(" ");
+  if (word === "bestmove" && onBestMove) onBestMove(move);
+};
+engine.onerror = () => {
+  say("Stockfish failed to load. Check that the stockfish folder is next to this page, then reload.");
+};
+engine.postMessage("uci");
+
+function reply() {
+  const level = LEVELS[document.getElementById("level").value];
+  if (Math.random() < level.random) {
+    const moves = chess.moves({ verbose: true });
+    return Promise.resolve(moves[Math.floor(Math.random() * moves.length)]);
+  }
+  engine.postMessage(`setoption name UCI_LimitStrength value ${Boolean(level.elo)}`);
+  if (level.elo) engine.postMessage(`setoption name UCI_Elo value ${level.elo}`);
+  engine.postMessage(`setoption name Skill Level value ${level.skill ?? 20}`);
+  engine.postMessage(`position fen ${chess.fen()}`);
+  return new Promise((resolve) => {
+    // Stockfish answers in the form e2e4, or e7e8q for a promotion.
+    onBestMove = (m) => {
+      onBestMove = null;
+      resolve({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
+    };
+    engine.postMessage(`go ${level.search}`);
+  });
+}
+
+let thinking = false;
+function setThinking(value) {
+  thinking = value;
+  document.getElementById("new").disabled = value;
+  document.getElementById("practice").disabled = value;
+}
+
+async function turn(text) {
+  if (text.trim().toLowerCase().startsWith("where")) return say(where());
+  if (thinking) return say("Still thinking.");
+  if (result()) return say(result() + " Start a new game.");
+
+  const { move, error } = parseMove(text, chess);
+  if (error) return say(error);
+
+  chess.move(move.san);
+  say("You: " + describe(move));
+  if (!result()) {
+    setThinking(true);
+    const answer = chess.move(await reply());
+    say("Black: " + describe(answer));
+    setThinking(false);
+  }
+  if (result()) say(result());
+}
+
+document.getElementById("form").onsubmit = (event) => {
+  event.preventDefault();
+  if (input.value.trim()) turn(input.value);
+  input.value = "";
+};
+document.getElementById("new").onclick = () => start(START);
+document.getElementById("practice").onclick = () => start(PRACTICE);
+
+start(START);
+</script>
+</body>
+</html>

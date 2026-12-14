@@ -1,0 +1,87 @@
+// Turns what you type (later: what you say) into one legal move.
+// `chess` is a chess.js game; nothing here changes it.
+
+const PIECES = { king: "k", queen: "q", rook: "r", bishop: "b", knight: "n", pawn: "p" };
+export const NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
+
+// Words that mean something else. Add the mistakes speech recognition makes here.
+const REPLACE = {
+  night: "knight", takes: "x", take: "x", captures: "x", capture: "x",
+  one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8",
+  alpha: "a", bravo: "b", charlie: "c", delta: "d", echo: "e", foxtrot: "f", golf: "g", hotel: "h",
+};
+const IGNORE = new Set(["to", "the", "my", "move", "on", "from", "check", "checkmate"]);
+
+// Returns { move } when exactly one legal move fits, otherwise { error }.
+export function parseMove(input, chess) {
+  const legal = chess.moves({ verbose: true });
+  const typed = input.trim();
+
+  // Standard notation such as Nf3, exd5 or O-O.
+  const exact = legal.find((m) => m.san.replace(/[+#]/g, "") === typed.replace(/[+#]/g, ""));
+  if (exact) return { move: exact };
+
+  const words = typed.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+    .map((w) => REPLACE[w] ?? w)
+    .filter((w) => w && !IGNORE.has(w));
+
+  if (words.some((w) => w.startsWith("castle"))) {
+    const text = words.join(" ");
+    const flags = [];
+    if (!/queen|long/.test(text)) flags.push("k");
+    if (!/king|short/.test(text)) flags.push("q");
+    return pick(legal.filter((m) => flags.some((f) => m.flags.includes(f))));
+  }
+
+  // "e 2" and "e2" are the same thing.
+  const tokens = words.join(" ").replace(/\b([a-h]) ([1-8])\b/g, "$1$2").split(" ");
+
+  let piece, promotion, fromFile, capture = false, promoting = false;
+  const squares = [];
+  for (const token of tokens) {
+    if (token === "x") capture = true;
+    else if (/^promot|^equals$/.test(token)) promoting = true;
+    else if (token in PIECES) {
+      // A second piece name, or one after "promote", is what a pawn turns into.
+      if (promoting || piece || squares.length) promotion = PIECES[token];
+      else piece = PIECES[token];
+    } else if (/^[a-h][1-8]$/.test(token)) squares.push(token);
+    else if (/^[a-h]$/.test(token)) fromFile = token;
+    else return { error: `I didn't understand "${token}".` };
+  }
+  if (squares.length < 1 || squares.length > 2) return { error: "Say which square to move to." };
+
+  const to = squares[squares.length - 1];
+  const from = squares.length === 2 ? squares[0] : undefined;
+  // A bare square such as "e4" means a pawn move.
+  if (!piece && !from) piece = "p";
+
+  return pick(legal.filter((m) =>
+    m.to === to &&
+    (!from || m.from === from) &&
+    (!piece || m.piece === piece) &&
+    (!fromFile || m.from[0] === fromFile) &&
+    (!promotion || m.promotion === promotion) &&
+    (!capture || m.captured)));
+}
+
+function pick(matches) {
+  if (matches.length === 1) return { move: matches[0] };
+  if (matches.length === 0) return { error: "That isn't a legal move." };
+  if (matches.every((m) => m.promotion)) return { error: "Promote to what? For example: e8 queen." };
+  const options = matches.map((m) => `${NAMES[m.piece]} ${m.from} to ${m.to}`).join(", or ");
+  return { error: `Which one: ${options}?` };
+}
+
+export function describe(move) {
+  let text;
+  if (move.flags.includes("k")) text = "castles kingside";
+  else if (move.flags.includes("q")) text = "castles queenside";
+  else {
+    text = `${NAMES[move.piece]} ${move.from} ${move.captured ? "takes " + NAMES[move.captured] + " on" : "to"} ${move.to}`;
+    if (move.promotion) text += `, promotes to ${NAMES[move.promotion]}`;
+  }
+  if (move.san.endsWith("#")) text += ", checkmate";
+  else if (move.san.endsWith("+")) text += ", check";
+  return text;
+}

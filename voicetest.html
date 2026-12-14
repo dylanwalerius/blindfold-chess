@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice test</title>
+<style>
+  body { font-family: -apple-system, sans-serif; margin: 20px; }
+  button { font-size: 1.4rem; padding: 16px; width: 100%; margin-bottom: 10px; }
+  #status { font-weight: bold; }
+  li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<button id="start">Start listening</button>
+<button id="stop">Stop</button>
+<p id="status">Stopped</p>
+<ol id="log" reversed></ol>
+
+<script>
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+let running = false;   // true between Start and Stop
+let speaking = false;  // don't listen while the page is talking
+let recognition = null;
+
+function log(text) {
+  const item = document.createElement("li");
+  item.textContent = new Date().toLocaleTimeString() + "  " + text;
+  logEl.prepend(item);
+}
+
+function speak(text) {
+  speaking = true;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "en-US";
+  utterance.onend = utterance.onerror = () => {
+    speaking = false;
+    listen();
+  };
+  speechSynthesis.speak(utterance);
+}
+
+function listen() {
+  if (!running || speaking || recognition) return;
+  recognition = new Recognition();
+  recognition.lang = "en-US";
+  recognition.maxAlternatives = 3;
+
+  recognition.onresult = (event) => {
+    const guesses = Array.from(event.results[0], (g) => g.transcript);
+    log("Heard: " + guesses.join("  |  "));
+    speak("I heard " + guesses[0]);
+  };
+  recognition.onerror = (event) => {
+    log("Error: " + event.error);
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") stop();
+  };
+  // Recognition ends after each phrase or a silence, so start it again.
+  recognition.onend = () => {
+    recognition = null;
+    statusEl.textContent = running ? "Waiting" : "Stopped";
+    setTimeout(listen, 300);
+  };
+
+  try {
+    recognition.start();
+    statusEl.textContent = "Listening";
+  } catch (error) {
+    recognition = null;
+    log("Could not start: " + error.message);
+  }
+}
+
+function stop() {
+  running = false;
+  speechSynthesis.cancel();
+  if (recognition) recognition.abort();
+  statusEl.textContent = "Stopped";
+}
+
+document.getElementById("start").onclick = () => {
+  if (!Recognition) {
+    log("This browser has no speech recognition.");
+    return;
+  }
+  if (running) return;
+  running = true;
+  speak("Ready");  // speaking on a tap unlocks audio on iPhone
+};
+document.getElementById("stop").onclick = stop;
+
+document.addEventListener("visibilitychange", () => {
+  log(document.hidden ? "Page hidden or screen locked" : "Page visible again");
+});
+</script>
+</body>
+</html>
