@@ -13,7 +13,9 @@
 <body>
 <p>Pick your side, then press New game. Type a move such as <b>e4</b> or <b>knight f3</b>.
 Ask <b>where</b>, <b>where is my queen</b> or <b>what's on e4</b>.
-Type <b>reset</b> to start the same position again.</p>
+Type <b>reset</b> to start the same position again, <b>undo</b> to take back your move,
+or <b>repeat</b> to hear the last reply.</p>
+<p><button id="voice">Start voice</button> <span id="status"></span></p>
 <form id="form">
   <input id="input" autocomplete="off" autocapitalize="off" autocorrect="off">
   <button>Send</button>
@@ -43,7 +45,7 @@ Type <b>reset</b> to start the same position again.</p>
 
 <script type="module">
 import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
-import { parseMove, describe, answerQuestion } from "./moves.js";
+import { parseMove, describe, answerQuestion, command, chooseGuess } from "./moves.js";
 
 const START = new Chess().fen();
 let chess = new Chess();
@@ -75,17 +77,25 @@ function endgame(piece) {
 const input = document.getElementById("input");
 const logEl = document.getElementById("log");
 
+let lastReply = []; // what "repeat" reads out again
+
 // Newest message goes on top.
-function say(text) {
+function show(text) {
   const line = document.createElement("p");
   line.textContent = text;
   logEl.prepend(line);
+}
+
+function say(text) {
+  show(text);
+  lastReply.push(text);
   speak(text);
 }
 
 // Messages queue up and are read in order.
 function speak(text) {
   if (!document.getElementById("speak").checked) return;
+  recognition?.abort(); // don't listen to ourselves
   // "E 4" is read more clearly than "e4".
   const spoken = text.replace(/\b([a-h])([1-8])\b/g, (_, f, r) => `${f.toUpperCase()} ${r}`);
   const utterance = new SpeechSynthesisUtterance(spoken);
@@ -105,6 +115,7 @@ function start() {
   chess = new Chess(fen);
   speechSynthesis.cancel();
   logEl.textContent = "";
+  lastReply = [];
   const side = me === "w" ? "White" : "Black";
   say(piece
     ? `Practice position. You are ${side}. ${answerQuestion("where", chess)}`
@@ -174,11 +185,25 @@ async function computerMove() {
   if (result()) say(result());
 }
 
+// Takes back your last move and the computer's answer to it.
+function undo() {
+  if (!chess.history({ verbose: true }).some((m) => m.color === me)) return say("Nothing to undo.");
+  while (chess.undo().color !== me);
+  say("Undone. Your move.");
+}
+
 function turn(text) {
   speechSynthesis.cancel(); // stop reading older messages
-  if (text.trim().toLowerCase() === "reset") {
-    return thinking ? say("Still thinking.") : start();
+  const order = command(text);
+  if (order === "stop") {
+    stopVoice();
+    return say("Voice off.");
   }
+  if (order === "repeat") return lastReply.forEach(speak);
+  if (order && thinking) return say("Still thinking.");
+  lastReply = [];
+  if (order === "reset") return start();
+  if (order === "undo") return undo();
   const answer = answerQuestion(text, chess, me);
   if (answer) return say(answer);
   if (thinking) return say("Still thinking.");
@@ -192,6 +217,78 @@ function turn(text) {
   if (result()) say(result());
   else computerMove();
 }
+
+// Voice play: one tap, then listen, reply and listen again until stopped.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const voiceButton = document.getElementById("voice");
+const statusEl = document.getElementById("status");
+let voiceOn = false;
+let recognition = null;
+let timer = null;
+let wakeLock = null;
+
+// Keeps the screen on, where the browser allows it.
+async function stayAwake() {
+  try {
+    wakeLock = await navigator.wakeLock?.request("screen");
+  } catch {
+    show("Couldn't keep the screen awake.");
+  }
+}
+
+function listen() {
+  if (!voiceOn || recognition || thinking || speechSynthesis.speaking || speechSynthesis.pending) return;
+  const current = new Recognition();
+  current.lang = "en-US";
+  current.maxAlternatives = 5;
+  current.onresult = (event) => {
+    const guesses = Array.from(event.results[0], (g) => g.transcript);
+    const heard = chooseGuess(guesses, chess, me);
+    show(`Heard: ${guesses.join(" | ")}`);
+    turn(heard);
+  };
+  current.onerror = (event) => {
+    if (event.error === "no-speech" || event.error === "aborted") return;
+    show("Microphone error: " + event.error);
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") stopVoice();
+  };
+  current.onend = () => {
+    recognition = null;
+    statusEl.textContent = voiceOn ? "Waiting" : "";
+  };
+  try {
+    recognition = current;
+    current.start();
+    statusEl.textContent = "Listening";
+  } catch (error) {
+    recognition = null;
+    show("Could not listen: " + error.message);
+  }
+}
+
+function startVoice() {
+  if (!Recognition) return show("This browser has no speech recognition.");
+  voiceOn = true;
+  voiceButton.textContent = "Stop voice";
+  stayAwake();
+  say("Voice on."); // speaking on a tap unlocks audio on iPhone
+  timer = setInterval(listen, 400);
+}
+
+function stopVoice() {
+  voiceOn = false;
+  clearInterval(timer);
+  recognition?.abort();
+  wakeLock?.release();
+  wakeLock = null;
+  voiceButton.textContent = "Start voice";
+  statusEl.textContent = "";
+}
+
+voiceButton.onclick = () => (voiceOn ? stopVoice() : startVoice());
+document.addEventListener("visibilitychange", () => {
+  if (voiceOn && !document.hidden) stayAwake(); // the lock drops when the page is hidden
+});
 
 document.getElementById("form").onsubmit = (event) => {
   event.preventDefault();

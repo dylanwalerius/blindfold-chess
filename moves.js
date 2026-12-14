@@ -6,7 +6,7 @@ export const NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight
 
 // Words that mean something else. Add the mistakes speech recognition makes here.
 const REPLACE = {
-  night: "knight", takes: "x", take: "x", captures: "x", capture: "x",
+  night: "knight", see: "c", sea: "c", be: "b", bee: "b", dee: "d", gee: "g", takes: "x", take: "x", captures: "x", capture: "x",
   one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8",
   alpha: "a", bravo: "b", charlie: "c", delta: "d", echo: "e", foxtrot: "f", golf: "g", hotel: "h",
 };
@@ -118,4 +118,16 @@ export function answerQuestion(input, chess, me = "w") {
     if (!found.length) return `${who} has no ${NAMES[type]}s.`;
     return `${who} ${NAMES[type]}${found.length > 1 ? "s" : ""}: ${found.map((p) => p.square).join(", ")}.`;
   }).join(" ");
+}
+
+export const COMMANDS = { reset: "reset", undo: "undo", repeat: "repeat", stop: "stop", "stop listening": "stop" };
+export const command = (text) => COMMANDS[text.toLowerCase().replace(/[^a-z ]/g, "").trim()];
+
+// Speech recognition gives several guesses. Use the first that makes sense.
+export function chooseGuess(guesses, chess, me = "w") {
+  const understood = (g) => command(g) || answerQuestion(g, chess, me) || parseMove(g, chess).move;
+  // An ambiguous move was heard fine, so ask about it instead of trying other guesses.
+  const { error } = parseMove(guesses[0], chess);
+  if (/^(Which one|Promote)/.test(error ?? "")) return guesses[0];
+  return guesses.find(understood) ?? guesses[0];
 }
